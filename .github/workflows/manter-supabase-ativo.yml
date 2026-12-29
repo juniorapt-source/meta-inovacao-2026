@@ -1,0 +1,44 @@
+name: Manter Supabase ativo
+
+# O plano gratuito do Supabase pausa o projeto "Coisas do Sebrae" depois de ~7 dias com
+# pouco uso do banco (aviso em 13/12/2026 virou pausa em 14/12; novo aviso em 28/12).
+# Em recesso e feriado o site quase não recebe visita, então este workflow faz uma
+# leitura pequena por dia na tabela corsario_status, a mesma que corsario.html lê.
+#
+# Só leitura, com a anon key pública de meta-monitor/js/config.js (a proteção real é a
+# RLS). Não escreve nada e não precisa de secret.
+#
+# Se o job falhar, o GitHub avisa por e-mail: quase sempre quer dizer que o projeto já
+# foi pausado e precisa ser retomado no painel do Supabase.
+#
+# Atenção: em repositório público o GitHub desliga workflows agendados depois de 60 dias
+# sem nenhum commit. Se isso acontecer, é só reativar na aba Actions.
+on:
+  schedule:
+    - cron: "0 12 * * *"   # todo dia, 12h UTC (9h de Brasília)
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  leitura:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: meta-monitor/js/config.js
+          sparse-checkout-cone-mode: false
+
+      - name: Lê uma linha do Supabase
+        run: |
+          CFG=meta-monitor/js/config.js
+          URL=$(grep -oE 'SUPABASE_URL:[[:space:]]*"[^"]+"' "$CFG" | sed -E 's/.*"([^"]+)"/\1/')
+          KEY=$(grep -oE 'SUPABASE_ANON_KEY:[[:space:]]*"[^"]+"' "$CFG" | sed -E 's/.*"([^"]+)"/\1/')
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then
+            echo "Não achei SUPABASE_URL ou SUPABASE_ANON_KEY em $CFG"; exit 1
+          fi
+          curl -fsS --max-time 30 \
+            -H "apikey: $KEY" -H "Authorization: Bearer $KEY" \
+            "$URL/rest/v1/corsario_status?select=*&limit=1" > /dev/null
+          echo "Supabase respondeu."
